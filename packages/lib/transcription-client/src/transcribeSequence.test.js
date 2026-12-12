@@ -157,7 +157,7 @@ describe('transcribeAudio Groq request (mocked)', () => {
     assert.equal(result.noSpeechProb, 0.02);
   });
 
-  it('uses json when context is disabled', async () => {
+  it('uses verbose_json even when context is disabled', async () => {
     const sent = [];
     const fetchImpl = async (_url, init) => {
       const fields = {};
@@ -179,7 +179,8 @@ describe('transcribeAudio Groq request (mocked)', () => {
       fetch: fetchImpl,
     });
 
-    assert.equal(sent[0].response_format, 'json');
+    // verbose_json always: the phantom filter needs per-segment scores.
+    assert.equal(sent[0].response_format, 'verbose_json');
     assert.equal(sent[0].prompt, undefined);
   });
 });

@@ -21,6 +21,13 @@ export {
   poisonReason,
   trimTranscriptTail,
 } from './contextPrompt.js';
+export {
+  COMPRESSION_RATIO_MAX,
+  SOFT_PHANTOM_NO_SPEECH_MIN,
+  filterPhantomSegments,
+  isHardPhantomText,
+  phantomReason,
+} from './phantomFilter.js';
 export { TranscriptionError } from './errors.js';
 export {
   assembleSnipTranscriptionBlob,

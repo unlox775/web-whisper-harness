@@ -4,6 +4,7 @@
 
 import { extractTranscriptionQuality } from './contextPrompt.js';
 import { fixtureTranscribe } from './fixture.js';
+import { filterPhantomSegments } from './phantomFilter.js';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const WHISPER_MODEL = 'whisper-large-v3';
@@ -31,7 +32,7 @@ export function filenameForAudioBlob(audioBlob) {
  * @param {'fixture' | 'live'} options.mode - Operation mode (default: 'fixture')
  * @param {string} options.language - Optional language hint (ISO 639-1 code)
  * @param {string} options.prompt - Optional Whisper context (vocabulary + prior tail)
- * @param {boolean} options.contextEnabled - When not false, request verbose_json for quality
+ * @param {boolean} options.contextEnabled - Kept for callers; verbose_json is always requested
  * @param {'json' | 'verbose_json'} options.responseFormat - Override Groq response_format
  * @param {typeof fetch} options.fetch - Injected fetch (tests)
  * @param {string} options.simulateError - Error to simulate in fixture mode
@@ -133,11 +134,21 @@ async function attemptTranscription(audioBlob, options) {
     // Parse response based on status code
     if (response.ok) {
       const data = await response.json();
-      const quality = extractTranscriptionQuality(data);
+      // Quality and phantom filtering use only the segments we keep, so a
+      // dropped "Subtitles by Amara.org" line cannot feed the next prompt.
+      const filtered = filterPhantomSegments(data);
+      const keptSegments = Array.isArray(data?.segments)
+        ? data.segments.filter((seg) => !filtered.dropped.some((d) => d.start === seg?.start && d.end === seg?.end && d.text === String(seg?.text || '').trim()))
+        : data?.segments;
+      const quality = extractTranscriptionQuality({ ...data, segments: keptSegments });
       const result = {
-        text: data.text || '',
+        text: filtered.text || '',
         language: data.language,
       };
+      if (filtered.dropped.length > 0) {
+        result.rawText = filtered.rawText;
+        result.droppedSegments = filtered.dropped;
+      }
       if (quality.avgLogprob != null) result.avgLogprob = quality.avgLogprob;
       if (quality.noSpeechProb != null) result.noSpeechProb = quality.noSpeechProb;
       if (quality.compressionRatio != null) result.compressionRatio = quality.compressionRatio;
@@ -178,7 +189,9 @@ function resolveResponseFormat(options) {
   if (options.responseFormat === 'json' || options.responseFormat === 'verbose_json') {
     return options.responseFormat;
   }
-  return options.contextEnabled === false ? 'json' : 'verbose_json';
+  // Always verbose_json: per-segment no_speech_prob / avg_logprob drive the
+  // phantom filter even when context prompting is off.
+  return 'verbose_json';
 }
 
 /**
