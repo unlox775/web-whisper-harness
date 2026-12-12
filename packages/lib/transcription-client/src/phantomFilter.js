@@ -32,7 +32,7 @@ const HARD_PHANTOM_PATTERNS = [
   /\bdon'?t\s+forget\s+to\s+subscribe\b/i,
 ];
 
-const SOFT_PHANTOMS = new Set(['', 'thank you', 'thanks', 'thank you very much', 'you', 'bye', 'okay', 'oh']);
+const SOFT_PHANTOMS = new Set(['', 'thank you', 'thanks', 'thank you very much', 'you', 'bye']);
 
 function normalize(text) {
   return String(text || '')
