@@ -374,6 +374,11 @@ p {
 .session-actions {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  /* READY cards: Play left, Delete right (space-between). PART TX cards add
+     RETRY TX on the right (margin-left: auto), which leaves Play and Delete
+     side by side; the gap keeps them readable as two separate links. */
+  gap: 24px;
   margin-top: 10px;
 }
 
