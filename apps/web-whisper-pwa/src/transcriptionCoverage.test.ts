@@ -185,4 +185,25 @@ describe('sessionTranscriptionCoverage', () => {
     assert.equal(uncoveredWindowStartSeconds([snip('a', 0, 20), snip('b', 20, 45)]), 45);
     assert.equal(uncoveredWindowStartSeconds([]), 0);
   });
+
+  it('is READY when some snips finished with empty text (silence or filtered phantom) and the tail is covered', () => {
+    const coverage = sessionTranscriptionCoverage(
+      session({ duration: 1695 }),
+      [snip('a', 0, 600), snip('b', 600, 1200), snip('c', 1200, 1695)],
+      [tx('a', 'hello'), tx('b', ''), tx('c', '   ')]
+    );
+    assert.equal(coverage.transcribedCount, 3);
+    assert.equal(coverage.missingTranscriptCount, 0);
+    assert.equal(coverage.status, 'ready');
+  });
+
+  it('stays partial when a snip has no transcript row at all', () => {
+    const coverage = sessionTranscriptionCoverage(
+      session({ duration: 47 }),
+      [snip('a', 0, 20), snip('b', 20, 46)],
+      [tx('a', '')]
+    );
+    assert.equal(coverage.missingTranscriptCount, 1);
+    assert.equal(coverage.status, 'partial');
+  });
 });

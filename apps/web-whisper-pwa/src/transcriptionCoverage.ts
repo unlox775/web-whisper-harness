@@ -33,13 +33,18 @@ function finiteMs(value: number | undefined): number {
   return value;
 }
 
-function transcriptTextBySnip(transcripts: TranscriptRecord[]): Map<string, string> {
-  const bySnip = new Map<string, string>();
+/**
+ * Snips whose transcription finished. A stored transcript row counts even when
+ * its text is empty: silence, or a clip whose only words were phantom filler
+ * dropped by the phantom filter, is still transcribed. Rows are written only
+ * after a successful Groq response; failures write no row.
+ */
+function transcribedSnipIds(transcripts: TranscriptRecord[]): Set<string> {
+  const ids = new Set<string>();
   for (const item of transcripts) {
-    const text = (item.text || '').trim();
-    if (text) bySnip.set(item.snipId, text);
+    if (item && item.snipId) ids.add(item.snipId);
   }
-  return bySnip;
+  return ids;
 }
 
 function sessionDurationMs(
@@ -72,8 +77,8 @@ export function sessionTranscriptionCoverage(
   const durationMs = sessionDurationMs(session, extras);
   const uncoveredMs = Math.max(0, durationMs - lastSnipEndMs);
   const hasUncoveredTail = uncoveredMs > COVERAGE_GAP_THRESHOLD_MS;
-  const bySnip = transcriptTextBySnip(transcripts);
-  const transcribedCount = snips.filter((snip) => bySnip.has(snip.id)).length;
+  const done = transcribedSnipIds(transcripts);
+  const transcribedCount = snips.filter((snip) => done.has(snip.id)).length;
   const missingTranscriptCount = Math.max(0, snipCount - transcribedCount);
   const allSnipsTranscribed = snipCount > 0 && missingTranscriptCount === 0;
 
