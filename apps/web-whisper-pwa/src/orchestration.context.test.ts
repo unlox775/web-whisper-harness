@@ -29,7 +29,7 @@ function tx(snipId: string, text: string): TranscriptRecord {
 }
 
 describe('promptChainFromTranscripts', () => {
-  it('rebuilds retry context from snips before the retried one', () => {
+  it('sends vocabulary only, never the previous snip text', () => {
     const snips = [snip('b', 10), snip('a', 0), snip('c', 20)];
     const transcripts = [tx('a', 'Hello from Asana.'), tx('b', 'BrainGraft next.')];
     const chain = promptChainFromTranscripts(
@@ -39,23 +39,26 @@ describe('promptChainFromTranscripts', () => {
       'c'
     );
     const prompt = chain.promptForNext();
-    assert.equal(prompt.kind, 'vocab+tail');
-    assert.ok(prompt.prompt.startsWith('Asana, BrainGraft\n'));
-    assert.ok(prompt.prompt.includes('Hello from Asana.'));
-    assert.ok(prompt.prompt.includes('BrainGraft next.'));
+    assert.equal(prompt.kind, 'vocab');
+    assert.equal(prompt.prompt, 'Asana, BrainGraft');
+    assert.equal(prompt.usedPreviousTail, false);
   });
 
-  it('does not include the retried snip in the prompt', () => {
-    const snips = [snip('a', 0), snip('b', 10)];
-    const transcripts = [tx('a', 'First.'), tx('b', 'Should not appear.')];
+  it('never carries an earlier phantom line into the next prompt', () => {
+    // Real export (Nov 16 session): snips 10, 11, 13 came back as this line.
+    const snips = [snip('a', 0), snip('b', 10), snip('c', 20)];
+    const transcripts = [
+      tx('a', 'Subtitles by the Amara.org community'),
+      tx('b', 'Subtitles by the Amara.org community'),
+    ];
     const chain = promptChainFromTranscripts(
       snips,
       transcripts,
-      { contextEnabled: true, vocabulary: 'Groq' },
-      'b'
+      { contextEnabled: true, vocabulary: '' },
+      'c'
     );
     const prompt = chain.promptForNext();
-    assert.ok(prompt.prompt.includes('First.'));
-    assert.equal(prompt.prompt.includes('Should not appear.'), false);
+    assert.equal(prompt.prompt, '');
+    assert.equal(prompt.prompt.includes('Amara'), false);
   });
 });

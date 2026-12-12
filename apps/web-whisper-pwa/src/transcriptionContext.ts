@@ -38,6 +38,9 @@ export function promptChainFromTranscripts(
   return createContextChain({
     enabled: context.contextEnabled !== false,
     vocabulary: context.vocabulary || '',
+    // Vocabulary only. Feeding the previous snip's text as the Whisper
+    // prompt produced copied lines and "Subtitles by Amara.org" phantoms.
+    includePreviousTail: false,
     priorTranscripts: priorTranscriptsFor(priorSnips, already),
   });
 }

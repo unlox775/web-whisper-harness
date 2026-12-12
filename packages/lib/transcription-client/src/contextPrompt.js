@@ -7,6 +7,8 @@
  * so the vocabulary cannot be pushed off the window.
  */
 
+import { isHardPhantomText } from './phantomFilter.js';
+
 export const WHISPER_PROMPT_TOKEN_LIMIT = 224;
 export const DEFAULT_MAX_PROMPT_WORDS = 150;
 
@@ -117,6 +119,7 @@ export function previousResultIsPoisoned(result, thresholds = DEFAULT_POISON_THR
   if (!result) return false;
   if (result.error) return true;
   if (looksLikeHallucination(result.text)) return true;
+  if (isHardPhantomText(result.text)) return true;
   const noSpeechMax = Number(thresholds.noSpeechProbMax);
   const logprobMin = Number(thresholds.avgLogprobMin);
   if (
@@ -144,6 +147,7 @@ export function poisonReason(result, thresholds = DEFAULT_POISON_THRESHOLDS) {
   if (looksLikeHallucination(result.text)) {
     return String(result.text || '').trim() ? 'repetitive' : 'empty';
   }
+  if (isHardPhantomText(result.text)) return 'phantom-phrase';
   const noSpeechMax = Number(thresholds.noSpeechProbMax);
   if (
     typeof result.noSpeechProb === 'number' &&
@@ -212,6 +216,18 @@ export function buildContextPrompt(options = {}) {
     return {
       prompt: clippedVocab,
       kind: CONTEXT_PROMPT_KIND.vocab,
+      usedPreviousTail: false,
+      guardReason: null,
+    };
+  }
+
+  // Previous-snip transcript tail is opt-in. Chaining it made Whisper copy
+  // earlier lines and credit phantoms ("Subtitles by the Amara.org
+  // community") onto quiet snips and suppressed its no-speech signal.
+  if (options.includePreviousTail === false) {
+    return {
+      prompt: vocabulary,
+      kind: vocabulary ? CONTEXT_PROMPT_KIND.vocab : CONTEXT_PROMPT_KIND.empty,
       usedPreviousTail: false,
       guardReason: null,
     };
@@ -311,6 +327,7 @@ export function createContextChain(options = {}) {
   const promptOptions = {
     enabled,
     vocabulary,
+    includePreviousTail: options.includePreviousTail,
     maxPromptWords: options.maxPromptWords,
     maxPromptTokens: options.maxPromptTokens,
     ...thresholds,
