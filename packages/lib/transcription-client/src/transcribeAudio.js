@@ -5,11 +5,11 @@
 import { extractTranscriptionQuality } from './contextPrompt.js';
 import { fixtureTranscribe } from './fixture.js';
 import { filterPhantomSegments } from './phantomFilter.js';
+import { estimateBlobAudioSeconds, sharedGroqPacer, unpacedGroqPacer } from './groqPacer.js';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const WHISPER_MODEL = 'whisper-large-v3';
 const REQUEST_TIMEOUT = 30000; // 30 seconds
-const RETRY_DELAYS = [1000, 2000, 4000]; // Exponential backoff: 1s, 2s, 4s
 
 /**
  * Groq infers format from the upload filename. PWA Transcribe may send a
@@ -51,46 +51,20 @@ export async function transcribeAudio(audioBlob, options = {}) {
     return { error: 'Invalid API key' };
   }
 
-  // Attempt transcription with retry logic
-  let lastError = null;
-  const maxAttempts = 1 + RETRY_DELAYS.length; // 1 initial + retries
+  // Every live Groq request goes through the shared pacer: concurrency cap,
+  // proactive RPM / audio-seconds pacing, and hold-and-retry on 429 until the
+  // snip succeeds. A rate limit never turns a snip into a failure.
+  const pacer = options.pacer || (options.fetch ? unpacedGroqPacer() : sharedGroqPacer());
+  const audioSeconds = await estimateBlobAudioSeconds(audioBlob);
+  const outcome = await pacer.run(() => attemptTranscription(audioBlob, options), { audioSeconds });
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      const result = await attemptTranscription(audioBlob, options);
-      
-      // Success - return result
-      if (result.text !== undefined) {
-        return result;
-      }
-      
-      // Error - check if retryable
-      if (result.error) {
-        lastError = result;
-        
-        // Don't retry permanent errors
-        if (isPermanentError(result.error)) {
-          return result;
-        }
-        
-        // Retry transient errors
-        if (attempt < maxAttempts - 1) {
-          await sleep(RETRY_DELAYS[attempt]);
-          continue;
-        }
-      }
-    } catch (error) {
-      // Network or unexpected error
-      lastError = { error: 'Network failure' };
-      
-      if (attempt < maxAttempts - 1) {
-        await sleep(RETRY_DELAYS[attempt]);
-        continue;
-      }
-    }
+  if (outcome.kind === 'success') {
+    return outcome.result;
   }
-
-  return lastError || { error: 'Network failure' };
+  if (outcome.kind === 'network') {
+    return { error: 'Network failure' };
+  }
+  return outcome.result || { error: 'Network failure' };
 }
 
 /**
@@ -152,33 +126,35 @@ async function attemptTranscription(audioBlob, options) {
       if (quality.avgLogprob != null) result.avgLogprob = quality.avgLogprob;
       if (quality.noSpeechProb != null) result.noSpeechProb = quality.noSpeechProb;
       if (quality.compressionRatio != null) result.compressionRatio = quality.compressionRatio;
-      return result;
+      return { kind: 'success', headers: response.headers || null, result };
     }
 
     // Handle error responses
+    const headers = response.headers || null;
+
     if (response.status === 400) {
-      return { error: 'Invalid audio format' };
+      return { kind: 'permanent', headers, result: { error: 'Invalid audio format' } };
     }
 
     if (response.status === 401 || response.status === 403) {
-      return { error: 'Invalid API key' };
+      return { kind: 'permanent', headers, result: { error: 'Invalid API key' } };
     }
 
     if (response.status === 429) {
-      return { error: 'Rate limit exceeded' };
+      return { kind: 'rate_limited', headers, result: { error: 'Rate limit exceeded' } };
     }
 
     if (response.status >= 500) {
-      return { error: 'Groq service unavailable' };
+      return { kind: 'server_error', headers, result: { error: 'Groq service unavailable' } };
     }
 
-    return { error: `Unexpected response: ${response.status}` };
+    return { kind: 'error', headers, result: { error: `Unexpected response: ${response.status}` } };
 
   } catch (error) {
     clearTimeout(timeoutId);
     
     if (error.name === 'AbortError') {
-      return { error: 'Network failure' };
+      return { kind: 'network', result: { error: 'Network failure' } };
     }
     
     throw error;
@@ -192,23 +168,4 @@ function resolveResponseFormat(options) {
   // Always verbose_json: per-segment no_speech_prob / avg_logprob drive the
   // phantom filter even when context prompting is off.
   return 'verbose_json';
-}
-
-/**
- * Check if an error is permanent (should not retry)
- * 
- * @private
- */
-function isPermanentError(errorMessage) {
-  return errorMessage === 'Invalid API key' || 
-         errorMessage === 'Invalid audio format';
-}
-
-/**
- * Sleep for specified milliseconds
- * 
- * @private
- */
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }

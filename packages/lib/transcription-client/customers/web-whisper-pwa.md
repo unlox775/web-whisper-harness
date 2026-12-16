@@ -43,7 +43,7 @@ The PWA expects transcription-client to distinguish between:
 
 - **Transient errors** (retry automatically, then return error if retries exhausted):
   - Network failure (`{error: "Network failure"}`) → PWA marks the snip as failed and continues with next snip
-  - Rate limit (`{error: "Rate limit exceeded"}`) → PWA shows "Rate limit reached; retry later" and stops transcription for remaining snips
+  - Rate limit (HTTP 429) → transcription-client holds the snip and keeps retrying (paced, honoring Retry-After when readable) until it succeeds. It does not return `{error: "Rate limit exceeded"}` for 429, so no snip is dropped because of rate limiting (changed Dec 2026).
   - Groq service unavailable (`{error: "Groq service unavailable"}`) → PWA marks the snip as failed and continues with next snip
 
 The PWA trusts transcription-client to implement retry logic (exponential backoff for network failures, rate limits, and server errors). The PWA does not retry `transcribeAudio` calls itself.
@@ -412,3 +412,17 @@ The PWA now passes Settings (`contextAwareTranscription` default on, `transcript
 ## Phase 07 addendum — PWA Stop UI wait (2026-11-09)
 
 No new transcription-client API. After Stop the PWA still transcribes remaining snips (trailing snip committed with `includeTrailing: true`, then `transcribeSession` / `transcribeAudio`). The recording screen waits up to **5 seconds** for that last transcription before navigating Home. If Groq is slower, the PWA leaves anyway and the list’s PART TX / coverage status updates when this package returns. The PWA does **not** abort in-flight `transcribeAudio` calls when that UI cap fires.
+
+
+## Groq pacing and rate limits (Dec 16, 2026)
+
+Dave: "the import file often fails because it tries to transcribe them all too fast and hits a rate limit."
+
+- transcription-client owns Groq concurrency and pacing. Every live `transcribeAudio` call, from any PWA path (import, post-Stop, live ingest, RETRY TX, per-snip retry), goes through one shared pacer.
+- At most 1 Groq transcription request is in flight at a time.
+- Proactive request spacing: token bucket at 9 requests/minute, burst 1 (Groq free tier whisper-large-v3: 10 RPM, 100 RPD).
+- Proactive audio-seconds budget: at most 90% of the hourly audio-seconds limit (free tier 1,800/hour), learned from `x-ratelimit-limit-audio-seconds` when readable.
+- On HTTP 429 the snip stays queued and is retried until it succeeds. The wait is Retry-After / `x-ratelimit-reset-*` when readable, otherwise exponential backoff with jitter (2 s doubling to 60 s). A shared cooldown holds every queued request during that wait.
+- Browsers cannot read Groq's rate-limit headers (no `Access-Control-Expose-Headers`), so in the PWA the proactive limits plus backoff do the work.
+- Permanent errors (invalid key, invalid audio) still return immediately. Network failures and 5xx keep bounded retries as before.
+- Cost: a large import transcribes at about 9 snips/minute, so a 50-snip file takes about 5-6 minutes. Snips stay saved the whole time.
